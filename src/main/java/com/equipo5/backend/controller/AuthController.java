@@ -5,6 +5,7 @@ import com.equipo5.backend.model.dtos.request.UserRequestDTO;
 import com.equipo5.backend.model.dtos.response.UserResponseDTO;
 import com.equipo5.backend.model.enums.Role;
 import com.equipo5.backend.service.UserService;
+import com.equipo5.backend.serviceImpl.JwtService;
 import com.equipo5.backend.repository.UserRepository;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
@@ -19,51 +20,90 @@ public class AuthController {
 
     private final UserService userService;
     private final UserRepository userRepository;
+    private final JwtService jwtService;
 
-    // Registro de dueños
+    // Registro de owners - retorna token JWT
     @PostMapping("/owners/register")
-    public ResponseEntity<String> registerOwner(@Valid @RequestBody UserRequestDTO request) {
+    public ResponseEntity<TokenResponse> registerOwner(@Valid @RequestBody UserRequestDTO request) {
         Long userId = userService.createUser(request);
 
-        // Actualizar rol después de la creación
         UserEntity user = userRepository.findById(userId).orElseThrow();
         user.setRol(Role.OWNER);
         userRepository.save(user);
 
-        // Retornar token simulado para testing
-        String mockToken = "mock-token-" + userId;
-        return ResponseEntity.status(HttpStatus.CREATED).body(mockToken);
+        String token = jwtService.generateToken(user);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new TokenResponse(token));
     }
 
-    // Registro de cuidadores
+    // Registro de sitters - retorna token JWT
     @PostMapping("/sitters/register")
-    public ResponseEntity<Long> registerSitter(@Valid @RequestBody UserRequestDTO request) {
+    public ResponseEntity<TokenResponse> registerSitter(@Valid @RequestBody UserRequestDTO request) {
         Long userId = userService.createUser(request);
 
-        // Actualizar rol después de la creación
         UserEntity user = userRepository.findById(userId).orElseThrow();
         user.setRol(Role.SITTER);
         userRepository.save(user);
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(userId);
+        String token = jwtService.generateToken(user);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new TokenResponse(token));
     }
 
-    // Login básico para dueños
+    // Login de owners - retorna token JWT
     @PostMapping("/owners/login")
-    public ResponseEntity<UserResponseDTO> loginOwner(@RequestBody LoginRequest loginRequest) {
+    public ResponseEntity<TokenResponse> loginOwner(@RequestBody LoginRequest loginRequest) {
         if (userRepository.existsByEmail(loginRequest.email())) {
-            UserResponseDTO user = userService.readUser(getUserIdByEmail(loginRequest.email()));
-            return ResponseEntity.ok(user);
+            UserEntity user = userRepository.findByEmail(loginRequest.email()).orElse(null);
+            if (user != null && user.getRol() == Role.OWNER) {
+                String token = jwtService.generateToken(user);
+                return ResponseEntity.ok(new TokenResponse(token));
+            }
         }
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
     }
 
-    // Login básico para cuidadores
+    // Login de sitters - retorna token JWT
     @PostMapping("/sitters/login")
-    public ResponseEntity<UserResponseDTO> loginSitter(@RequestBody LoginRequest loginRequest) {
+    public ResponseEntity<TokenResponse> loginSitter(@RequestBody LoginRequest loginRequest) {
         if (userRepository.existsByEmail(loginRequest.email())) {
-            UserResponseDTO user = userService.readUser(getUserIdByEmail(loginRequest.email()));
-            return ResponseEntity.ok(user);
+            UserEntity user = userRepository.findByEmail(loginRequest.email()).orElse(null);
+            if (user != null && user.getRol() == Role.SITTER) {
+                String token = jwtService.generateToken(user);
+                return ResponseEntity.ok(new TokenResponse(token));
+            }
+        }
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+
+    // Verificación de token para owners
+    @PostMapping("/owners/verify")
+    public ResponseEntity<UserResponseDTO> verifyOwnerToken(@RequestBody TokenRequest tokenRequest) {
+        try {
+            String email = jwtService.extractEmail(tokenRequest.token());
+            UserEntity user = userRepository.findByEmail(email).orElse(null);
+
+            if (user != null && user.getRol() == Role.OWNER && jwtService.isTokenValid(tokenRequest.token(), user)) {
+                UserResponseDTO userResponse = userService.readUser(user.getId());
+                return ResponseEntity.ok(userResponse);
+            }
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+
+    // Verificación de token para sitters
+    @PostMapping("/sitters/verify")
+    public ResponseEntity<UserResponseDTO> verifySitterToken(@RequestBody TokenRequest tokenRequest) {
+        try {
+            String email = jwtService.extractEmail(tokenRequest.token());
+            UserEntity user = userRepository.findByEmail(email).orElse(null);
+
+            if (user != null && user.getRol() == Role.SITTER && jwtService.isTokenValid(tokenRequest.token(), user)) {
+                UserResponseDTO userResponse = userService.readUser(user.getId());
+                return ResponseEntity.ok(userResponse);
+            }
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
     }
@@ -75,6 +115,8 @@ public class AuthController {
                 .orElse(null);
     }
 
-    // DTO simple para login
+    // DTOs para requests y responses
     public record LoginRequest(String email, String password) {}
+    public record TokenRequest(String token) {}
+    public record TokenResponse(String token) {}
 }
